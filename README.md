@@ -1179,16 +1179,29 @@ small cumulative counters.
 
 ### `event_id` mapping
 
-57 of Aqualab's 62 event names map to a standard type. The other five are **deliberately left at
-9999**: `recommended_job` (no catalog type for "the game suggests a quest" that isn't also a hint
-or an information reveal) and `model_sync_error`, `model_intervene_error`, `game_error`,
-`load_error` (the catalog has no error/diagnostic family — these are engineering telemetry, not
-player interaction). Forcing them into a wrong type would be worse than leaving them unmapped.
+59 of Aqualab's 62 event names map to a standard type. `game_error` and `load_error` now map to the
+standard's **Error & Diagnostic family (1700–1799)**, added to the event standard for exactly this
+purpose (see *Error codes* below).
+
+The remaining three are **deliberately left at 9999**:
+
+* `recommended_job` — no catalog type for "the game suggests a quest" that isn't also a hint or an
+  information reveal. It fires from `JobBoard` when a suggestion is *displayed*, so it is a
+  communication event, not a fault.
+* `model_sync_error`, `model_intervene_error` — **not application faults despite their names.**
+  `ModelingCtrl.OnSyncFailed` and `OnInterventionUnsuccessful` show the simulation evaluating the
+  player's model correctly and the player being wrong; a popup is shown and a script response fires.
+  That is negative feedback (2410), not a malfunction. Coding them as application errors would
+  pollute every "is this build broken?" query with ordinary gameplay.
+
+Forcing any of these into a wrong type would be worse than leaving them unmapped.
 
 | Event | `event_id` | Standard type |
 | --- | --- | --- |
 | `select_language` | 1301 | ChangeSetting |
 | `scene_changed` | 1502 | StartApplicationTransition |
+| `game_error` | 1700 | RuntimeError |
+| `load_error` | 1701 | ResourceLoadFailed |
 | `script_began`, `talk_to_shopkeep` | 2110 | StartDialog |
 | `click_next_line`, `script_line_displayed` | 2113 | AdvanceDialog |
 | `select_dialog_choice` | 2116 | ChoiceSelected |
@@ -1225,3 +1238,24 @@ capture), over a 254-event representative session derived from this file's actua
 **+15.51% worst case** (+12.00% at 5 events/request), inside the +20% budget.
 Per-field at 5 events/request: `event_id` **+0 B**, `+game_segment` +24,384 B,
 `+player_history` +27,546 B.
+
+#### Error codes
+
+Retiring `game_error` / `load_error` from the 9999 default onto 1700 / 1701 costs **+0 bytes, +0.0000%**
+— re-measured, not assumed. Both the placeholder and the catalog code are four digits, so the JSON is
+the same width; but since the stream is base64-encoded and then URI-escaped (`+` and `/` each expand
+to three bytes), equal JSON width does not automatically mean equal wire bytes, so it was measured
+through the full path.
+
+| events/request | baseline B | with 1700/1701 | delta |
+| --- | --- | --- | --- |
+| 1 | 59,900 | 59,900 | **+0 B / +0.0000%** |
+| 3 | 59,380 | 59,380 | **+0 B / +0.0000%** |
+| 5 | 58,878 | 58,878 | **+0 B / +0.0000%** |
+| 10 | 58,850 | 58,850 | **+0 B / +0.0000%** |
+
+In isolation: `game_error` 382 B → 382 B, `load_error` 318 B → 318 B. The harness was control-tested
+with 3- and 5-digit ids (170 → 384 B, 17000 → 380 B), confirming it does detect `event_id` width
+changes and that the zero above is a real result rather than a measurement that ignores the field.
+
+The event standard's Error & Diagnostic family must land before these codes resolve — see the PR.

@@ -16,6 +16,12 @@ namespace Aqua {
     ///
     /// Events with no honest match in the catalog are intentionally absent and keep the 9999
     /// default rather than being forced into a wrong type.
+    ///
+    /// Note on the "error" events: game_error and load_error are real application faults and map to
+    /// the standard's Error &amp; Diagnostic family (1700-1799). model_sync_error and
+    /// model_intervene_error are NOT faults despite their names -- the simulation evaluated the
+    /// player's model correctly and the player was wrong -- so they stay unmapped rather than being
+    /// miscoded as application errors. See the README.
     /// </summary>
     static public class OGDEventCodes {
         /// <summary>accept_job &#8594; StartSegmentQuestObjective (3200)</summary>
@@ -90,6 +96,9 @@ namespace Aqua {
         /// <summary>fact_submitted &#8594; SubmitResponse (4000)</summary>
         public const int FactSubmitted = OGDEvents.PlayerAction.UniversalPlayerActions.SubmitResponse;
 
+        /// <summary>game_error &#8594; RuntimeError (1700)</summary>
+        public const int GameError = OGDEvents.Meta.ErrorDiagnostic.RuntimeError;
+
         /// <summary>guide_script_triggered &#8594; StartHint (2510)</summary>
         public const int GuideScriptTriggered = OGDEvents.NarrativeCommunication.Hinting.StartHint;
 
@@ -98,6 +107,9 @@ namespace Aqua {
 
         /// <summary>leave_argument &#8594; AbandonSegmentQuestObjective (3202)</summary>
         public const int LeaveArgument = OGDEvents.Segmentation.NonExclusiveSegments.AbandonSegmentQuestObjective;
+
+        /// <summary>load_error &#8594; ResourceLoadFailed (1701)</summary>
+        public const int LoadError = OGDEvents.Meta.ErrorDiagnostic.ResourceLoadFailed;
 
         /// <summary>model_concept_exported &#8594; SubmitResponse (4000)</summary>
         public const int ModelConceptExported = OGDEvents.PlayerAction.UniversalPlayerActions.SubmitResponse;

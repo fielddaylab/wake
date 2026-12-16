@@ -1287,7 +1287,7 @@ namespace Aqua
             RefreshGameState();
             
             string text = exception != null ? exception.Message : error;
-            using (var e = m_Log.NewEvent("game_error")) {
+            using (var e = m_Log.NewEvent(OGDEventCodes.GameError, "game_error")) {
                 e.Param("error_message", text);
                 e.Param("scene", SceneHelper.ActiveScene().Name);
                 e.Param("time_since_launch", Time.realtimeSinceStartup, 2);
@@ -1302,7 +1302,7 @@ namespace Aqua
             if (url.Length > 480) {
                 url = url.Substring(0, 477) + "...";
             }
-            using(var e = m_Log.NewEvent("load_error")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.LoadError, "load_error")) {
                 e.Param("url", url);
             }
         }
