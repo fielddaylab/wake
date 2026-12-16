@@ -1140,3 +1140,88 @@ Player completes argumentation for a job.
     ]
 }
 ```
+
+## OGD 1.0 Data Schema
+
+Aqualab logs through `com.fieldday.opengamedata-unity` 3.0.0-rc1, which emits the **OpenGameData
+Event Standard Schema 1.0**. The endpoint and schema version are inherited from the module and are
+not set by this game.
+
+### Elements sent with every event
+
+| Element | Source | Notes |
+| --- | --- | --- |
+| `game_id` | `m_AppId` (`AQUALAB`) | required |
+| `session_id` | logger | required |
+| `timestamp` | logger | required |
+| `source_version` / `game_version` | `m_AppVersion` | required |
+| `schema_version` | module | required, inherited |
+| `log_version` | `ClientLogVersion` | required |
+| `session_sequence_index`, `game_time` | logger | sequencing |
+| `event_id` | `OGDEventCodes` | **new** — standard catalog code |
+| `event_name` / `event_data` | call site | unchanged |
+| `game_state` | `GameState.WriteToJSON()` | `job_name`, job difficulty ratings, `task_list`, `region`, `site`, `scene_type`, `money`, `science_points`, `science_level`, `time_since_launch` |
+| `game_segment` | `RefreshGameSegment()` | **new** — `job`, `dive` |
+| `player_history` | `RefreshPlayerHistory()` | **new** — `sessions`, `jobs_done` (per request) |
+
+`event_id` costs nothing on the wire: under schema 1.0 the logger already sends `event_id` on every
+event, defaulting to `9999` ("logged without an event id", `OGDLog.cs:813-816`), so using a real
+four-digit catalog code is a like-for-like swap. Measured at **+0 bytes**.
+
+Codes are defined in `OGDEventCodes.cs` next to the analytics service, which **aliases** the
+generated catalog (`OGD.OGDEvents`) rather than hard-coding integers, so catalog changes arrive
+with the next package bump instead of drifting silently.
+
+`game_segment` is held to two short scalars because it rides **every** event — each field is paid
+on every event. `player_history` rides the upload header once per **request** under schema 1.0
+(`OGDLog.cs:745-747`), not once per event, but it repeats on every flush, so it is held to two
+small cumulative counters.
+
+### `event_id` mapping
+
+57 of Aqualab's 62 event names map to a standard type. The other five are **deliberately left at
+9999**: `recommended_job` (no catalog type for "the game suggests a quest" that isn't also a hint
+or an information reveal) and `model_sync_error`, `model_intervene_error`, `game_error`,
+`load_error` (the catalog has no error/diagnostic family — these are engineering telemetry, not
+player interaction). Forcing them into a wrong type would be worse than leaving them unmapped.
+
+| Event | `event_id` | Standard type |
+| --- | --- | --- |
+| `select_language` | 1301 | ChangeSetting |
+| `scene_changed` | 1502 | StartApplicationTransition |
+| `script_began`, `talk_to_shopkeep` | 2110 | StartDialog |
+| `click_next_line`, `script_line_displayed` | 2113 | AdvanceDialog |
+| `select_dialog_choice` | 2116 | ChoiceSelected |
+| `fact_rejected` | 2410 | StartNegativeFeedback |
+| `guide_script_triggered` | 2510 | StartHint |
+| `ask_for_help` | 2515 | RequestHint |
+| `begin_dive` | 3100 | StartSegmentLevel |
+| `accept_job`, `begin_argument` | 3200 | StartSegmentQuestObjective |
+| `complete_argument`, `complete_job`, `complete_task` | 3201 | EndSegmentQuestObjective |
+| `leave_argument` | 3202 | AbandonSegmentQuestObjective |
+| `switch_job` | 3203 | ResumeSegmentQuestObjective |
+| `room_changed` | 3300 | EnterRegion |
+| `fact_submitted`, `model_concept_exported`, `model_intervene_completed`, `model_predict_completed` | 4000 | SubmitResponse |
+| `add_critter`, `add_environment` | 4101 | PlaceObjectValid |
+| `remove_critter`, `remove_environment` | 4103 | RemoveObject |
+| `purchase_upgrade` | 4500 | Buy |
+| `receive_entity`, `receive_fact` | 4503 | Collect |
+| `insufficient_funds` | 4505 | LoseResource |
+| `upgrade_fact` | 4508 | ConvertResource |
+| `model_concept_started`, `model_concept_updated`, `model_intervene_update` | 4603 | AdjustParameter |
+| `open_bestiary`, `open_status` | 4701 | OpenInterface |
+| `close_bestiary`, `close_status` | 4702 | CloseInterface |
+| `bestiary_open_environments_tab`, `bestiary_open_models_tab`, `bestiary_open_species_tab`, `model_phase_changed`, `status_open_item_tab`, `status_open_job_tab`, `status_open_tech_tab` | 4703 | NavigateToScreen |
+| `bestiary_select_environment`, `bestiary_select_model`, `bestiary_select_species`, `model_ecosystem_selected` | 4705 | SelectItem |
+| `begin_model` | 7300 | InitializeSimulation |
+| `begin_experiment`, `begin_simulation`, `model_start` | 7301 | StartSimulation |
+| `simulation_sync_achieved` | 7304 | AdvanceSimulation |
+| `end_experiment`, `model_end` | 7306 | TerminateSimulation |
+
+### Measured cost
+
+Serializer-accurate computation against the rc1 serializer (no local Unity, so a computation, not a
+capture), over a 254-event representative session derived from this file's actual call sites:
+**+15.51% worst case** (+12.00% at 5 events/request), inside the +20% budget.
+Per-field at 5 events/request: `event_id` **+0 B**, `+game_segment` +24,384 B,
+`+player_history` +27,546 B.

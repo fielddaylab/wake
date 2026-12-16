@@ -121,6 +121,7 @@ namespace Aqua
         private OGDSurvey m_Survey;
 
         [NonSerialized] private StringHash32 m_CurrentJobHash = null;
+        [NonSerialized] private int m_SessionCount;   // OGD 1.0 player_history
         [NonSerialized] private JobDesc m_CurrentJobAsset;
         [NonSerialized] private string m_PreviousJobName = NoActiveJobId;
 
@@ -268,6 +269,10 @@ namespace Aqua
             UpdateJobInfo(Save.CurrentJobId);
             UpdateCurrencyInfo();
 
+            m_SessionCount++;
+            RefreshPlayerHistory();
+            RefreshGameSegment();
+
             ResearchTests.HandleProfileStart(m_Survey);
         }
 
@@ -342,6 +347,13 @@ namespace Aqua
                     taskData.is_complete = Save.Jobs.IsTaskComplete(task.Id);
                 }
             }
+
+            UpdateJobSegment();
+        }
+
+        private void UpdateJobSegment() {
+            // OGD 1.0: the job half of game_segment changed, so republish it.
+            RefreshGameSegment();
         }
 
         private void UpdateJobTaskCompletion() {
@@ -390,6 +402,9 @@ namespace Aqua
                 m_GameState.site = "no-active-site";
                 m_GameState.scene_type = "menu";
             }
+
+            // OGD 1.0: the dive-site half of game_segment changed, so republish it.
+            RefreshGameSegment();
         }
 
         private void UpdateCurrencyInfo() {
@@ -402,6 +417,30 @@ namespace Aqua
             using (var gs = m_Log.OpenGameState(m_JsonBuilder)) {
                 m_GameState.time_since_launch = Time.realtimeSinceStartup;
                 m_GameState.WriteToJSON(gs);
+            }
+        }
+
+        /// <summary>
+        /// OGD 1.0: game_segment carries the job + dive site the event happened inside -- the
+        /// identity analysis groups on. Deliberately two short scalars: game_segment rides every
+        /// event, so each field is paid on every event.
+        /// </summary>
+        private void RefreshGameSegment() {
+            using (var seg = m_Log.OpenGameSegment()) {
+                seg.Param("job", m_GameState.job_id);
+                seg.Param("dive", m_GameState.site);
+            }
+        }
+
+        /// <summary>
+        /// OGD 1.0: player_history. Under schema 1.0 this rides the upload header once per
+        /// REQUEST (OGDLog.cs:745-747), not once per event -- but it repeats on every flush, so it
+        /// is held to two small cumulative counters that summarise prior play.
+        /// </summary>
+        private void RefreshPlayerHistory() {
+            using (var h = m_Log.OpenUserData()) {
+                h.Param("sessions", m_SessionCount);
+                h.Param("jobs_done", Save.Current != null ? Save.Current.Jobs.CompletedJobIds().Count : 0);
             }
         }
 
@@ -436,7 +475,7 @@ namespace Aqua
             string sceneName = scene.Name;
 
             if (sceneName != "Boot" && sceneName != "Title") {
-                using(var e = m_Log.NewEvent("scene_changed")) {
+                using(var e = m_Log.NewEvent(OGDEventCodes.SceneChanged, "scene_changed")) {
                     e.Param("scene_name", sceneName);
                 }
             }
@@ -446,7 +485,7 @@ namespace Aqua
         }
 
         private void LogRoomChanged(string roomName) {
-            using(var e = m_Log.NewEvent("room_changed")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.RoomChanged, "room_changed")) {
                 e.Param("room_name", roomName);
             }
             RefreshGameState();
@@ -589,7 +628,7 @@ namespace Aqua
             }
 
             RefreshGameState();
-            using (var e = m_Log.NewEvent("select_language")) {
+            using (var e = m_Log.NewEvent(OGDEventCodes.SelectLanguage, "select_language")) {
                 e.Param("language", selectedLang);
             }
         }
@@ -604,7 +643,7 @@ namespace Aqua
 
         private void LogAcceptJob(StringHash32 jobId) {
             RefreshGameState();
-            using(var e = m_Log.NewEvent("accept_job")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.AcceptJob, "accept_job")) {
             }
         }
 
@@ -622,7 +661,7 @@ namespace Aqua
 
             RefreshGameState();
             
-            using (var e = m_Log.NewEvent("switch_job")) {
+            using (var e = m_Log.NewEvent(OGDEventCodes.SwitchJob, "switch_job")) {
                 e.Param("prev_job_name", m_PreviousJobName);
             }
         }
@@ -645,7 +684,7 @@ namespace Aqua
             {
                 BFBase fact = Assets.Fact(inParams.Id);
                 
-                using(var e = m_Log.NewEvent("receive_fact")) {
+                using(var e = m_Log.NewEvent(OGDEventCodes.ReceiveFact, "receive_fact")) {
                     AddFactDetails(e, fact);
                 }
             }
@@ -653,7 +692,7 @@ namespace Aqua
             {
                 BFBase fact = Assets.Fact(inParams.Id);
                 
-                using(var e = m_Log.NewEvent("upgrade_fact")) {
+                using(var e = m_Log.NewEvent(OGDEventCodes.UpgradeFact, "upgrade_fact")) {
                     AddFactDetails(e, fact);
                 }
             }
@@ -661,7 +700,7 @@ namespace Aqua
             {
                 string parsedEntityId = Assets.Bestiary(inParams.Id).name;
 
-                using(var e = m_Log.NewEvent("receive_entity")) {
+                using(var e = m_Log.NewEvent(OGDEventCodes.ReceiveEntity, "receive_entity")) {
                     e.Param("entity_id", parsedEntityId);
                 }
             }
@@ -674,7 +713,7 @@ namespace Aqua
 
             UpdateCurrencyInfo();
             RefreshGameState();
-            using(var e = m_Log.NewEvent("complete_job")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.CompleteJob, "complete_job")) {
                 e.Param("job_name", parsedJobName);
             }
 
@@ -724,7 +763,7 @@ namespace Aqua
             string taskId = Assets.Job(jobId).Task(inTaskId).IdString;
 
             RefreshGameState();
-            using(var e = m_Log.NewEvent("complete_task")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.CompleteTask, "complete_task")) {
                 e.Param("task_id", taskId);
             }
             UpdateJobTaskCompletion();
@@ -733,19 +772,19 @@ namespace Aqua
         private void LogBeginDive(string inTargetScene)
         {
             RefreshGameState();
-            using(var e = m_Log.NewEvent("begin_dive")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.BeginDive, "begin_dive")) {
                 e.Param("site_id", inTargetScene);
             }
         }
 
         private void LogBeginModel() {
             RefreshGameState();
-            using(var e = m_Log.NewEvent("begin_model")) { }
+            using(var e = m_Log.NewEvent(OGDEventCodes.BeginModel, "begin_model")) { }
         }
 
         private void LogBeginSimulation() {
             RefreshGameState();
-            using(var e = m_Log.NewEvent("begin_simulation")) { }
+            using(var e = m_Log.NewEvent(OGDEventCodes.BeginSimulation, "begin_simulation")) { }
         }
 
         #region Bestiary App Logging
@@ -754,7 +793,7 @@ namespace Aqua
             m_CurrentPortableBestiaryTabId = BestiaryDescCategory.Critter;
 
             RefreshGameState();
-            using(var e = m_Log.NewEvent("open_bestiary")) { }
+            using(var e = m_Log.NewEvent(OGDEventCodes.OpenBestiary, "open_bestiary")) { }
             LogBestiaryOpenSpeciesTab();
         }
 
@@ -763,50 +802,50 @@ namespace Aqua
             m_CurrentPortableBestiaryTabId = BestiaryDescCategory.Environment;
 
             RefreshGameState();
-            using(var e = m_Log.NewEvent("open_bestiary")) { }
+            using(var e = m_Log.NewEvent(OGDEventCodes.OpenBestiary, "open_bestiary")) { }
             LogBestiaryOpenEnvironmentsTab();
         }
 
         private void LogBestiaryOpenSpeciesTab() {
             RefreshGameState();
-            using(var e = m_Log.NewEvent("bestiary_open_species_tab")) { }
+            using(var e = m_Log.NewEvent(OGDEventCodes.BestiaryOpenSpeciesTab, "bestiary_open_species_tab")) { }
         }
         private void LogBestiaryOpenEnvironmentsTab()
         {
             RefreshGameState();
-            using(var e = m_Log.NewEvent("bestiary_open_environments_tab")) { }
+            using(var e = m_Log.NewEvent(OGDEventCodes.BestiaryOpenEnvironmentsTab, "bestiary_open_environments_tab")) { }
         }
         private void LogBestiaryOpenModelsTab()
         {
             RefreshGameState();
-            using(var e = m_Log.NewEvent("bestiary_open_models_tab")) { }
+            using(var e = m_Log.NewEvent(OGDEventCodes.BestiaryOpenModelsTab, "bestiary_open_models_tab")) { }
         }
 
         private void LogBestiarySelectSpecies(string speciesId)
         {
             RefreshGameState();
-            using(var e = m_Log.NewEvent("bestiary_select_species")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.BestiarySelectSpecies, "bestiary_select_species")) {
                 e.Param("species_id", speciesId);
             }
         }
         private void LogBestiarySelectEnvironment(string environmentId)
         {
             RefreshGameState();
-            using(var e = m_Log.NewEvent("bestiary_select_environment")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.BestiarySelectEnvironment, "bestiary_select_environment")) {
                 e.Param("environment_id", environmentId);
             }
         }
         private void LogBestiarySelectModel(string modelId)
         {
             RefreshGameState();
-            using(var e = m_Log.NewEvent("bestiary_select_model")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.BestiarySelectModel, "bestiary_select_model")) {
                 e.Param("model_id", modelId);
             }
         }
         private void LogCloseBestiary()
         {
             RefreshGameState();
-            using(var e = m_Log.NewEvent("close_bestiary")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.CloseBestiary, "close_bestiary")) {
             }
         }
         #endregion
@@ -815,7 +854,7 @@ namespace Aqua
         private void LogOpenStatus()
         {
             RefreshGameState();
-            using(var e = m_Log.NewEvent("open_status")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.OpenStatus, "open_status")) {
             }
 
             LogStatusOpenJobTab(); //Status starts by opening tasks tab
@@ -824,28 +863,28 @@ namespace Aqua
         private void LogStatusOpenJobTab()
         {
             RefreshGameState();
-            using(var e = m_Log.NewEvent("status_open_job_tab")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.StatusOpenJobTab, "status_open_job_tab")) {
             }
         }
 
         private void LogStatusOpenItemTab()
         {
             RefreshGameState();
-            using(var e = m_Log.NewEvent("status_open_item_tab")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.StatusOpenItemTab, "status_open_item_tab")) {
             }
         }
 
         private void LogStatusOpenTechTab()
         {
             RefreshGameState();
-            using(var e = m_Log.NewEvent("status_open_tech_tab")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.StatusOpenTechTab, "status_open_tech_tab")) {
             }
         }
 
         private void LogCloseStatus()
         {
             RefreshGameState();
-            using(var e = m_Log.NewEvent("close_status")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.CloseStatus, "close_status")) {
             }
         }
         #endregion
@@ -853,7 +892,7 @@ namespace Aqua
         private void LogSimulationSyncAchieved(int sync)
         {
             RefreshGameState();
-            using(var e = m_Log.NewEvent("simulation_sync_achieved")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.SimulationSyncAchieved, "simulation_sync_achieved")) {
                 e.Param("ecosystem", m_CurrentModelEcosystem);
                 e.Param("sync", sync);
             }
@@ -867,28 +906,28 @@ namespace Aqua
 
         private void LogAskForHelp(string nodeId) {
             RefreshGameState();
-            using (var e = m_Log.NewEvent("ask_for_help")) {
+            using (var e = m_Log.NewEvent(OGDEventCodes.AskForHelp, "ask_for_help")) {
                 e.Param("node_id", nodeId);
             }
         }
 
         private void LogGuideScriptTriggered(string nodeId) {
             RefreshGameState();
-            using (var e = m_Log.NewEvent("guide_script_triggered")) {
+            using (var e = m_Log.NewEvent(OGDEventCodes.GuideScriptTriggered, "guide_script_triggered")) {
                 e.Param("node_id", nodeId);
             }
         }
 
         private void LogScriptFired(string nodeId) {
             RefreshGameState();
-            using (var e = m_Log.NewEvent("script_began")) {
+            using (var e = m_Log.NewEvent(OGDEventCodes.ScriptBegan, "script_began")) {
                 e.Param("node_id", nodeId);
             }
         }
 
         private void LogScriptLine(DialogPanel.TextDisplayArgs args) {
             RefreshGameState();
-            using (var e = m_Log.NewEvent("script_line_displayed")) {
+            using (var e = m_Log.NewEvent(OGDEventCodes.ScriptLineDisplayed, "script_line_displayed")) {
                 e.Param("text_string", args.VisibleText);
                 e.Param("node_id", args.NodeId);
                 e.Param("speaker", args.Speaker);
@@ -901,14 +940,14 @@ namespace Aqua
 
         private void LogDialogChoiceSelected(DialogPanel.OptionsDisplayedArgs args) {
             RefreshGameState();
-            using(var e = m_Log.NewEvent("select_dialog_choice")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.SelectDialogChoice, "select_dialog_choice")) {
                 //args.
             }
         }
 
         private void LogDialogNextLineClicked(DialogPanel.ClickNextLineArgs args) {
             RefreshGameState();
-            using (var e = m_Log.NewEvent("click_next_line")) {
+            using (var e = m_Log.NewEvent(OGDEventCodes.ClickNextLine, "click_next_line")) {
                 e.Param("node_id", args.NodeId);
             }
         }
@@ -920,7 +959,7 @@ namespace Aqua
         private void LogStartModel()
         {
             RefreshGameState();
-            using(var e = m_Log.NewEvent("model_start")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.ModelStart, "model_start")) {
             }
         }
 
@@ -929,7 +968,7 @@ namespace Aqua
             m_CurrentModelPhase = ((ModelPhases)inPhase).ToString();
 
             RefreshGameState();
-            using(var e = m_Log.NewEvent("model_phase_changed")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.ModelPhaseChanged, "model_phase_changed")) {
                 e.Param("phase", m_CurrentModelPhase);
             }
         }
@@ -939,7 +978,7 @@ namespace Aqua
             m_CurrentModelEcosystem = ecosystem;
 
             RefreshGameState();
-            using(var e = m_Log.NewEvent("model_ecosystem_selected")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.ModelEcosystemSelected, "model_ecosystem_selected")) {
                 e.Param("ecosystem", m_CurrentModelEcosystem);
             }
         }
@@ -947,7 +986,7 @@ namespace Aqua
         private void LogModelConceptStarted()
         {
             RefreshGameState();
-            using(var e = m_Log.NewEvent("model_concept_started")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.ModelConceptStarted, "model_concept_started")) {
                 e.Param("ecosystem", m_CurrentModelEcosystem);
             }
         }
@@ -955,7 +994,7 @@ namespace Aqua
         private void LogModelConceptUpdated(ConceptualModelState.StatusId status)
         {
             RefreshGameState();
-            using(var e = m_Log.NewEvent("model_concept_updated")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.ModelConceptUpdated, "model_concept_updated")) {
                 e.Param("ecosystem", m_CurrentModelEcosystem);
                 e.Param("status", status.ToString());
             }
@@ -964,7 +1003,7 @@ namespace Aqua
         private void LogModelConceptExported()
         {
             RefreshGameState();
-            using(var e = m_Log.NewEvent("model_concept_exported")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.ModelConceptExported, "model_concept_exported")) {
                 e.Param("ecosystem", m_CurrentModelEcosystem);
             }
         }
@@ -981,7 +1020,7 @@ namespace Aqua
         private void LogModelPredictCompleted()
         {
             RefreshGameState();
-            using(var e = m_Log.NewEvent("model_predict_completed")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.ModelPredictCompleted, "model_predict_completed")) {
                 e.Param("ecosystem", m_CurrentModelEcosystem);
             }
         }
@@ -989,7 +1028,7 @@ namespace Aqua
         private void LogModelInterveneUpdate(InterveneUpdateData data)
         {
             RefreshGameState();
-            using(var e = m_Log.NewEvent("model_intervene_update")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.ModelInterveneUpdate, "model_intervene_update")) {
                 e.Param("ecosystem", m_CurrentModelEcosystem);
                 e.Param("organism", data.Organism);
                 e.Param("difference_value", data.DifferenceValue);
@@ -1007,7 +1046,7 @@ namespace Aqua
         private void LogModelInterveneCompleted()
         {
             RefreshGameState();
-            using(var e = m_Log.NewEvent("model_intervene_completed")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.ModelInterveneCompleted, "model_intervene_completed")) {
                 e.Param("ecosystem", m_CurrentModelEcosystem);
             }
         }
@@ -1015,7 +1054,7 @@ namespace Aqua
         private void LogEndModel()
         {
             RefreshGameState();
-            using(var e = m_Log.NewEvent("model_end")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.ModelEnd, "model_end")) {
                 e.Param("phase", m_CurrentModelPhase);
                 e.Param("ecosystem", m_CurrentModelEcosystem);
             }
@@ -1039,7 +1078,7 @@ namespace Aqua
                 int cost = item.CashCost();
 
                 RefreshGameState();
-                using(var e = m_Log.NewEvent("purchase_upgrade")) {
+                using(var e = m_Log.NewEvent(OGDEventCodes.PurchaseUpgrade, "purchase_upgrade")) {
                     e.Param("item_id", inUpgradeId.ToString());
                     e.Param("item_name", name);
                     e.Param("cost", cost);
@@ -1054,7 +1093,7 @@ namespace Aqua
             int cost = item.CashCost();
 
             RefreshGameState();
-            using(var e = m_Log.NewEvent("insufficient_funds")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.InsufficientFunds, "insufficient_funds")) {
                 e.Param("item_id", inUpgradeId.ToString());
                 e.Param("item_name", name);
                 e.Param("cost", cost);
@@ -1064,7 +1103,7 @@ namespace Aqua
         private void LogTalkToShopkeep()
         {
             RefreshGameState();
-            using(var e = m_Log.NewEvent("talk_to_shopkeep")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.TalkToShopkeep, "talk_to_shopkeep")) {
             }
         }
 
@@ -1108,7 +1147,7 @@ namespace Aqua
             m_CurrentEnvironment = environment;
 
             RefreshGameState();
-            using(var e = m_Log.NewEvent("add_environment")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.AddEnvironment, "add_environment")) {
                 e.Param("tank_type", m_CurrentTankType);
                 e.Param("environment", environment);
             }
@@ -1120,7 +1159,7 @@ namespace Aqua
             m_CurrentEnvironment = string.Empty;
 
             RefreshGameState();
-            using(var e = m_Log.NewEvent("remove_environment")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.RemoveEnvironment, "remove_environment")) {
                 e.Param("tank_type", m_CurrentTankType);
                 e.Param("environment", environment);
             }
@@ -1132,7 +1171,7 @@ namespace Aqua
             m_CurrentCritters.Add(critter);
 
             RefreshGameState();
-            using(var e = m_Log.NewEvent("add_critter")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.AddCritter, "add_critter")) {
                 e.Param("tank_type", m_CurrentTankType);
                 e.Param("environment", m_CurrentEnvironment);
                 e.Param("critter", critter);
@@ -1145,7 +1184,7 @@ namespace Aqua
             m_CurrentCritters.Remove(critter);
 
             RefreshGameState();
-            using(var e = m_Log.NewEvent("remove_critter")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.RemoveCritter, "remove_critter")) {
                 e.Param("tank_type", m_CurrentTankType);
                 e.Param("environment", m_CurrentEnvironment);
                 e.Param("critter", critter);
@@ -1158,7 +1197,7 @@ namespace Aqua
             string critters = String.Join(",", m_CurrentCritters.ToArray());
 
             RefreshGameState();
-            using(var e = m_Log.NewEvent("begin_experiment")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.BeginExperiment, "begin_experiment")) {
                 e.Param("tank_type", tankType);
                 e.Param("environment", m_CurrentEnvironment);
                 e.Param("critters", critters);
@@ -1173,7 +1212,7 @@ namespace Aqua
             string critters = String.Join(",", m_CurrentCritters.ToArray());
 
             RefreshGameState();
-            using(var e = m_Log.NewEvent("end_experiment")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.EndExperiment, "end_experiment")) {
                 e.Param("tank_type", tankType);
                 e.Param("environment", m_CurrentEnvironment);
                 e.Param("critters", critters);
@@ -1197,7 +1236,7 @@ namespace Aqua
             m_CurrentArgumentId = id;
 
             RefreshGameState();
-            using(var e = m_Log.NewEvent("begin_argument")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.BeginArgument, "begin_argument")) {
             }
         }
 
@@ -1206,7 +1245,7 @@ namespace Aqua
             string factId = Assets.Fact(inFactId).name;
 
             RefreshGameState();
-            using(var e = m_Log.NewEvent("fact_submitted")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.FactSubmitted, "fact_submitted")) {
                 e.Param("fact_id", factId);
             }
         }
@@ -1216,7 +1255,7 @@ namespace Aqua
             string factId = Assets.Fact(inFactId).name;
 
             RefreshGameState();
-            using(var e = m_Log.NewEvent("fact_rejected")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.FactRejected, "fact_rejected")) {
                 e.Param("fact_id", factId);
             }
         }
@@ -1226,7 +1265,7 @@ namespace Aqua
             if (ArgumentationService.LeafIsComplete(m_CurrentArgumentId)) return;
 
             RefreshGameState();
-            using(var e = m_Log.NewEvent("leave_argument")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.LeaveArgument, "leave_argument")) {
             }
         }
 
@@ -1234,7 +1273,7 @@ namespace Aqua
         {
             UpdateCurrencyInfo();
             RefreshGameState();
-            using(var e = m_Log.NewEvent("complete_argument")) {
+            using(var e = m_Log.NewEvent(OGDEventCodes.CompleteArgument, "complete_argument")) {
             }
             
             m_CurrentArgumentId = null;
